@@ -5,12 +5,11 @@ Organized by vendor categories to support diverse enterprise hardware
 from acquisitions, legacy systems, and current deployments.
 """
 
-from typing import Dict, List
 
 # Tier 1 Priority Vendors (Core enterprise hardware)
 TIER_1_VENDORS = [
     "Intel",
-    "AMD", 
+    "AMD",
     "NVIDIA",
     "Microsoft",
     "Realtek",
@@ -21,7 +20,7 @@ TIER_1_VENDORS = [
 # OEM Partners (Major system manufacturers)
 OEM_VENDORS = [
     "Dell",
-    "HP", 
+    "HP",
     "Lenovo",
     "ASUS",
     "Acer",
@@ -36,7 +35,7 @@ OEM_VENDORS = [
 # Legacy Vendors (From acquisitions and older systems)
 LEGACY_VENDORS = [
     "IBM",
-    "Sun Microsystems", 
+    "Sun Microsystems",
     "Compaq",
     "Gateway",
     "eMachines",
@@ -81,7 +80,7 @@ AUDIO_VENDORS = [
 # Network Vendors
 NETWORK_VENDORS = [
     "Intel",
-    "Realtek", 
+    "Realtek",
     "Broadcom",
     "Qualcomm",
     "Marvell",
@@ -131,9 +130,9 @@ INPUT_VENDORS = [
 
 # Complete vendor list (all categories combined)
 ALL_VENDORS = (
-    TIER_1_VENDORS + 
-    OEM_VENDORS + 
-    LEGACY_VENDORS + 
+    TIER_1_VENDORS +
+    OEM_VENDORS +
+    LEGACY_VENDORS +
     SPECIALIZED_VENDORS +
     AUDIO_VENDORS +
     NETWORK_VENDORS +
@@ -146,7 +145,7 @@ ALL_VENDORS = (
 HARDWARE_VENDORS = list(dict.fromkeys(ALL_VENDORS))
 
 # Vendor categorization for organizational purposes
-VENDOR_CATEGORIES: Dict[str, List[str]] = {
+VENDOR_CATEGORIES: dict[str, list[str]] = {
     "tier_1": TIER_1_VENDORS,
     "oem": OEM_VENDORS,
     "legacy": LEGACY_VENDORS,
@@ -159,7 +158,7 @@ VENDOR_CATEGORIES: Dict[str, List[str]] = {
 }
 
 # Vendor aliases (common variations)
-VENDOR_ALIASES: Dict[str, List[str]] = {
+VENDOR_ALIASES: dict[str, list[str]] = {
     "Intel": ["Intel Corporation", "Intel Corp", "Intel(R)"],
     "AMD": ["Advanced Micro Devices", "ATI", "ATI Technologies"],
     "NVIDIA": ["NVIDIA Corporation", "nVidia"],
@@ -178,7 +177,7 @@ VENDOR_ALIASES: Dict[str, List[str]] = {
 # Priority order for vendor matching (higher priority vendors matched first)
 VENDOR_PRIORITY_ORDER = [
     "Microsoft",
-    "Intel", 
+    "Intel",
     "AMD",
     "NVIDIA",
     "Dell",

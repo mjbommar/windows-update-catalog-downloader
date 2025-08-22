@@ -1,6 +1,6 @@
 # Windows Update Catalog Downloader
 
-**Automatically harvest Windows drivers from Microsoft's Update Catalog for security research and enterprise deployment.**
+**Automatically search and harvest Windows drivers from Microsoft's Update Catalog for security research and enterprise deployment.**
 
 ## Why This Exists
 
@@ -15,32 +15,46 @@ Perfect for:
 - **IT Departments**: Manage diverse hardware from acquisitions, create deployment images
 - **Forensic Analysts**: Collect driver samples for malware analysis and incident response
 
+## System Requirements
+
+### Dependencies
+
+```bash
+# Python 3.10+ required
+
+# CAB extraction tools (REQUIRED - pick one):
+# Linux:
+sudo apt-get install p7zip-full     # Ubuntu/Debian
+sudo yum install p7zip p7zip-plugins # RHEL/CentOS
+
+# macOS:
+brew install p7zip
+
+# Windows:
+# expand.exe is built-in (no installation needed)
+```
+
 ## Quick Start
 
 ```bash
 # Clone and setup
-git clone <repo-url>
+git clone mjbommar/windows-update-catalog-downloader
 cd windows-update-catalog-downloader
-uv sync
+
+# Install Python dependencies
+uv sync  # or: pip install -e .
+
+# Install browser for catalog access (REQUIRED)
 uv run playwright install chromium
+
+# Verify all dependencies are installed
+PYTHONPATH=src uv run python -m windows_update_catalog_downloader validate
 
 # Run demo - proves it works with real Microsoft drivers
 uv run python demo.py
 
 # Use the CLI
 PYTHONPATH=src uv run python -m windows_update_catalog_downloader --help
-```
-
-## Proven to Work
-
-This tool successfully downloads **real Windows drivers** from Microsoft:
-
-```bash
-# Example: Download Intel Bluetooth driver
-$ uv run python demo.py
-✅ Found 25 drivers
-✅ Download URL: https://catalog.s.download.windowsupdate.com/.../driver.cab
-✅ Extracted: ibtusb.sys (1.5MB) - Real Windows driver file
 ```
 
 ## Core Features
@@ -75,11 +89,11 @@ from windows_update_catalog_downloader.enterprise.constants.defaults import get_
 async def collect_network_drivers():
     config = get_default_config("production")
     settings = EnterpriseSettings.model_validate(config)
-    
+
     async with PlaywrightSearchService(settings) as service:
         # Search for network drivers
         drivers = await service._search_catalog_browser("Realtek Network")
-        
+
         # Collect samples for analysis
         for driver in drivers[:5]:
             download_url = await service._get_download_url(driver.update_id)
@@ -90,15 +104,6 @@ async def collect_network_drivers():
                 # Download for reverse engineering/fuzzing
 
 asyncio.run(collect_network_drivers())
-```
-
-### IT Deployment Example
-```bash
-# Build driver repository for deployment images
-PYTHONPATH=src uv run python -m windows_update_catalog_downloader harvest \
-    --strategy comprehensive \
-    --hardware-type laptops \
-    --max-downloads 500
 ```
 
 ## CLI Commands
@@ -165,7 +170,7 @@ Create `enterprise_config.json`:
 - [uv](https://github.com/astral-sh/uv) package manager
 - 7z or expand (for CAB extraction)
 - Chromium (installed via Playwright)
-- 50GB+ disk space for large harvests
+- Enough disk space to store downloaded drivers
 
 ## Testing
 
@@ -184,7 +189,7 @@ MIT - Use freely for legitimate security research and IT operations.
 ## Important Notes
 
 - **Rate Limiting**: Be respectful of Microsoft's servers (default 2s delay between searches)
-- **Legal Use Only**: 
+- **Legal Use Only**:
   - ✅ Security research, vulnerability analysis, detection engineering
   - ✅ Enterprise IT driver management and deployment
   - ✅ Forensic analysis and incident response

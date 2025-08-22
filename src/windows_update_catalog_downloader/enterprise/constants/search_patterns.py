@@ -4,12 +4,11 @@ Search pattern constants for comprehensive driver discovery.
 Defines search strategies and query patterns for exhaustive driver harvesting.
 """
 
-from typing import Dict, List
 
 # Generic driver search patterns
 GENERIC_PATTERNS = [
     "driver",
-    "drivers", 
+    "drivers",
     "device driver",
     "Windows driver",
     "hardware driver",
@@ -20,7 +19,7 @@ GENERIC_PATTERNS = [
 # Classification-based search patterns
 CLASSIFICATION_PATTERNS = [
     "Drivers (Video)",
-    "Drivers (Audio)", 
+    "Drivers (Audio)",
     "Drivers (Network)",
     "Drivers (Other Hardware)",
     "Drivers (Storage)",
@@ -28,7 +27,7 @@ CLASSIFICATION_PATTERNS = [
     "Drivers (Input)",
     "Hardware - Video",
     "Hardware - Audio",
-    "Hardware - Network", 
+    "Hardware - Network",
     "Hardware - Other",
     "Hardware - Storage"
 ]
@@ -40,7 +39,7 @@ OEM_MODEL_PATTERNS = {
         "PowerEdge", "Alienware", "XPS", "Dimension"
     ],
     "HP": [
-        "ProBook", "EliteBook", "Pavilion", "Omen", "Envy", 
+        "ProBook", "EliteBook", "Pavilion", "Omen", "Envy",
         "Compaq", "Presario", "ProLiant", "WorkStation"
     ],
     "Lenovo": [
@@ -123,7 +122,7 @@ ARCHITECTURE_PATTERNS = [
 ]
 
 # Complete search pattern collection
-SEARCH_PATTERNS: Dict[str, List[str]] = {
+SEARCH_PATTERNS: dict[str, list[str]] = {
     "generic": GENERIC_PATTERNS,
     "classification": CLASSIFICATION_PATTERNS,
     "oem_models": [model for models in OEM_MODEL_PATTERNS.values() for model in models],
@@ -134,7 +133,7 @@ SEARCH_PATTERNS: Dict[str, List[str]] = {
 }
 
 # Search strategies configuration
-SEARCH_STRATEGIES: Dict[str, Dict] = {
+SEARCH_STRATEGIES: dict[str, dict] = {
     "exhaustive": {
         "description": "Comprehensive search across all patterns",
         "patterns": list(SEARCH_PATTERNS.keys()),
@@ -143,7 +142,7 @@ SEARCH_STRATEGIES: Dict[str, Dict] = {
         "estimated_queries": 500,
         "estimated_time_hours": 6
     },
-    
+
     "standard": {
         "description": "Standard enterprise search",
         "patterns": ["generic", "classification", "components"],
@@ -152,7 +151,7 @@ SEARCH_STRATEGIES: Dict[str, Dict] = {
         "estimated_queries": 200,
         "estimated_time_hours": 3
     },
-    
+
     "targeted": {
         "description": "Focused search for specific hardware",
         "patterns": ["classification", "components"],
@@ -161,7 +160,7 @@ SEARCH_STRATEGIES: Dict[str, Dict] = {
         "estimated_queries": 100,
         "estimated_time_hours": 1
     },
-    
+
     "legacy_focused": {
         "description": "Focus on legacy hardware from acquisitions",
         "patterns": ["legacy", "oem_models", "generic"],
@@ -170,7 +169,7 @@ SEARCH_STRATEGIES: Dict[str, Dict] = {
         "estimated_queries": 150,
         "estimated_time_hours": 2
     },
-    
+
     "recent_only": {
         "description": "Focus on recent updates and drivers",
         "patterns": ["dates", "classification"],
@@ -186,44 +185,44 @@ SEARCH_PRIORITY_ORDER = [
     # High priority - core system drivers
     "Intel", "AMD", "NVIDIA", "Microsoft",
     "Graphics", "Audio", "Network", "Storage",
-    
+
     # Medium priority - common hardware
     "Dell", "HP", "Lenovo", "ASUS", "Realtek", "Broadcom",
     "USB", "Bluetooth", "Chipset", "Input",
-    
+
     # Lower priority - specialized/legacy
     "Wacom", "Creative", "Legacy", "Serial"
 ]
 
-def generate_vendor_queries(vendors: List[str]) -> List[str]:
+def generate_vendor_queries(vendors: list[str]) -> list[str]:
     """Generate search queries for specific vendors."""
     queries = []
     for vendor in vendors:
         queries.extend([
             vendor,
             f"{vendor} driver",
-            f"{vendor} Corporation", 
+            f"{vendor} Corporation",
             f"{vendor} Inc"
         ])
     return queries
 
-def generate_component_queries(components: Dict[str, List[str]]) -> List[str]:
+def generate_component_queries(components: dict[str, list[str]]) -> list[str]:
     """Generate search queries for hardware components."""
     queries = []
-    for category, keywords in components.items():
+    for _category, keywords in components.items():
         queries.extend(keywords)
     return queries
 
-def generate_combination_queries(vendors: List[str], components: List[str], limit: int = 50) -> List[str]:
+def generate_combination_queries(vendors: list[str], components: list[str], limit: int = 50) -> list[str]:
     """Generate vendor + component combination queries."""
     queries = []
     count = 0
-    
+
     for vendor in vendors[:10]:  # Limit vendors to prevent explosion
         for component in components[:5]:  # Limit components
             if count >= limit:
                 break
             queries.append(f"{vendor} {component}")
             count += 1
-            
+
     return queries

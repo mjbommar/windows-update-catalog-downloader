@@ -1,0 +1,32 @@
+{
+  "organization": {
+    "name": "Example Organization",
+    "description": "Example configuration for Windows Update Catalog Downloader",
+    "data_directory": "./drivers"
+  },
+  "harvesting": {
+    "base_directory": "./drivers",
+    "max_concurrent_downloads": 5,
+    "batch_size": 100,
+    "timeout_seconds": 300,
+    "rate_limit_delay_seconds": 1.0,
+    "retry_attempts": 3
+  },
+  "search": {
+    "max_queries_per_batch": 100,
+    "concurrent_queries": 1,
+    "rate_limit_delay": 2.0,
+    "timeout_seconds": 60,
+    "fetch_download_urls": true
+  },
+  "download": {
+    "base_directory": "./downloads",
+    "max_concurrent": 5,
+    "batch_size": 50,
+    "timeout_seconds": 300,
+    "max_file_size_mb": 1024,
+    "extract_cab_files": true,
+    "verify_downloads": true,
+    "overwrite_existing": false
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "organization": {
+    "name": "Enterprise IT Department",
+    "description": "Production configuration for enterprise driver harvesting",
+    "data_directory": "/data/driver_registry"
+  },
+  "harvesting": {
+    "base_directory": "/data/drivers",
+    "max_concurrent_downloads": 10,
+    "batch_size": 500,
+    "timeout_seconds": 600,
+    "rate_limit_delay_seconds": 3.0,
+    "retry_attempts": 5
+  },
+  "search": {
+    "max_queries_per_batch": 200,
+    "concurrent_queries": 1,
+    "rate_limit_delay": 3.0,
+    "timeout_seconds": 120,
+    "fetch_download_urls": true
+  },
+  "download": {
+    "base_directory": "/data/drivers",
+    "max_concurrent": 10,
+    "batch_size": 100,
+    "timeout_seconds": 600,
+    "max_file_size_mb": 2048,
+    "extract_cab_files": true,
+    "verify_downloads": true,
+    "overwrite_existing": false
+  }
+}

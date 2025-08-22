@@ -4,7 +4,7 @@ Default configuration constants for enterprise harvester.
 Provides sensible defaults for all configuration parameters.
 """
 
-from typing import Dict, Any
+from typing import Any
 
 # Default timeout values (seconds)
 DEFAULT_TIMEOUTS = {
@@ -47,7 +47,7 @@ DEFAULT_RETRY_CONFIG = {
 DEFAULT_DIRECTORIES = {
     "base_name": "windows_drivers",
     "config_subdir": "config",
-    "data_subdir": "data", 
+    "data_subdir": "data",
     "registry_subdir": "registry",
     "downloads_subdir": "downloads",
     "reports_subdir": "reports",
@@ -112,14 +112,14 @@ DEFAULT_PROGRESS = {
 }
 
 # Complete default configuration
-DEFAULT_ENTERPRISE_CONFIG: Dict[str, Any] = {
+DEFAULT_ENTERPRISE_CONFIG: dict[str, Any] = {
     "organization": {
         "name": "Enterprise Organization",
         "data_directory": "./enterprise_drivers",
         "contact_email": "",
         "description": "Enterprise driver harvesting operation"
     },
-    
+
     "harvesting": {
         "strategy": "comprehensive",
         "enable_deduplication": True,
@@ -127,7 +127,7 @@ DEFAULT_ENTERPRISE_CONFIG: Dict[str, Any] = {
         "resume_on_failure": True,
         "cleanup_on_completion": False
     },
-    
+
     "search": {
         "max_queries_per_batch": DEFAULT_CONCURRENCY["max_queries_per_batch"],
         "concurrent_queries": DEFAULT_CONCURRENCY["max_concurrent_searches"],
@@ -137,7 +137,7 @@ DEFAULT_ENTERPRISE_CONFIG: Dict[str, Any] = {
         "retry_failed_queries": True,
         "max_retries": DEFAULT_RETRY_CONFIG["max_retries"]
     },
-    
+
     "download": {
         "base_directory": "./downloads",
         "max_concurrent": DEFAULT_CONCURRENCY["max_concurrent_downloads"],
@@ -185,19 +185,19 @@ HARDWARE_SPECIFIC_DEFAULTS = {
         "priority_vendors": ["Intel", "AMD", "NVIDIA", "Realtek", "Synaptics"],
         "search_patterns": ["ThinkPad", "Latitude", "ProBook", "EliteBook"]
     },
-    
+
     "desktops": {
         "focus_categories": ["Graphics", "Audio", "Network", "Storage", "Chipset"],
         "priority_vendors": ["Intel", "AMD", "NVIDIA", "Realtek", "Broadcom"],
         "search_patterns": ["OptiPlex", "ThinkCentre", "ProDesk", "Veriton"]
     },
-    
+
     "servers": {
         "focus_categories": ["Network", "Storage", "System", "Security"],
         "priority_vendors": ["Intel", "Broadcom", "LSI", "Adaptec", "Mellanox"],
         "search_patterns": ["PowerEdge", "ProLiant", "ThinkServer", "System x"]
     },
-    
+
     "workstations": {
         "focus_categories": ["Graphics", "Storage", "Network", "Audio"],
         "priority_vendors": ["NVIDIA", "AMD", "Intel", "Quadro", "FirePro"],
@@ -205,17 +205,14 @@ HARDWARE_SPECIFIC_DEFAULTS = {
     }
 }
 
-def get_default_config(environment: str = "production") -> Dict[str, Any]:
+def get_default_config(environment: str = "production") -> dict[str, Any]:
     """Get default configuration for specified environment."""
     # Build the correct structure for EnterpriseSettings
     config = {
         "organization": {
             "name": "Enterprise Organization",
             "description": "Enterprise driver harvesting operation",
-            "data_directory": "./enterprise_data",
-            "folder_structure": ["vendor", "category", "driver_hash"],
-            "deduplication_enabled": True,
-            "resumable_downloads": True
+            "data_directory": "./enterprise_data"
         },
         "harvesting": {
             "base_directory": "enterprise_drivers",
@@ -244,7 +241,7 @@ def get_default_config(environment: str = "production") -> Dict[str, Any]:
             "max_file_size_mb": 500
         }
     }
-    
+
     if environment == "development":
         # Apply development overrides
         for section, overrides in DEVELOPMENT_OVERRIDES.items():
@@ -255,28 +252,28 @@ def get_default_config(environment: str = "production") -> Dict[str, Any]:
         for section, overrides in PRODUCTION_OVERRIDES.items():
             if section in config:
                 config[section].update(overrides)
-    
+
     return config
 
-def get_hardware_defaults(hardware_type: str) -> Dict[str, Any]:
+def get_hardware_defaults(hardware_type: str) -> dict[str, Any]:
     """Get hardware-specific default configuration."""
     return HARDWARE_SPECIFIC_DEFAULTS.get(hardware_type, {})
 
-def validate_config_bounds(config: Dict[str, Any]) -> Dict[str, Any]:
+def validate_config_bounds(config: dict[str, Any]) -> dict[str, Any]:
     """Validate and enforce bounds on configuration values."""
     validated = config.copy()
-    
+
     # Enforce concurrency limits
     if "search" in validated:
         search = validated["search"]
         search["concurrent_queries"] = max(1, min(search.get("concurrent_queries", 3), 10))
         search["max_queries_per_batch"] = max(10, min(search.get("max_queries_per_batch", 100), 1000))
         search["rate_limit_delay"] = max(0.1, min(search.get("rate_limit_delay", 0.5), 5.0))
-    
+
     if "download" in validated:
         download = validated["download"]
         download["max_concurrent"] = max(1, min(download.get("max_concurrent", 5), 20))
         download["batch_size"] = max(5, min(download.get("batch_size", 50), 200))
         download["max_file_size_mb"] = max(1, min(download.get("max_file_size_mb", 500), 5000))
-    
+
     return validated
