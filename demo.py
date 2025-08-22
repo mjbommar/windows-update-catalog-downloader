@@ -90,7 +90,8 @@ async def demo():
                     download_directory=demo_dir,
                     extract_cab=True,
                     verify_download=False,
-                    overwrite_existing=True
+                    overwrite_existing=True,
+                    request_id=f"demo_{smallest_driver.update_id}"
                 )
                 
                 # Download the driver
