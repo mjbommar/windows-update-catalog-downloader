@@ -32,6 +32,8 @@ class RegistryService:
         # In-memory collections
         self.driver_collection = DriverCollection()
         self.known_hashes: set[str] = set()
+        # Add hash index for O(1) driver lookups
+        self.driver_index: dict[str, DriverMetadata] = {}
 
         # Load existing data
         self._load_registry()
@@ -44,6 +46,9 @@ class RegistryService:
                 with open(self.drivers_db_file, encoding='utf-8') as f:
                     data = json.load(f)
                     self.driver_collection = DriverCollection.model_validate(data)
+                    # Build index for O(1) lookups
+                    for driver in self.driver_collection.drivers:
+                        self.driver_index[driver.driver_info.driver_hash] = driver
 
             # Load known hashes
             if self.hashes_file.exists():
@@ -81,9 +86,10 @@ class RegistryService:
                 # Create driver metadata
                 driver_metadata = DriverMetadata(driver_info=driver_info)
 
-                # Add to collection
+                # Add to collection and index
                 self.driver_collection.add_driver(driver_metadata)
                 self.known_hashes.add(driver_info.driver_hash)
+                self.driver_index[driver_info.driver_hash] = driver_metadata
                 new_count += 1
 
         # Save updated registry

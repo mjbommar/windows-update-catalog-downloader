@@ -359,21 +359,3 @@ def validate_and_raise(condition: bool, exception_class: type, message: str, **k
     """Validate condition and raise exception if false."""
     if not condition:
         raise exception_class(message, **kwargs)
-
-
-class ErrorContext:
-    """Context manager for enhanced error handling."""
-
-    def __init__(self, operation: str, **context_data):
-        self.operation = operation
-        self.context_data = context_data
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, exc_type, exc_val, exc_tb):
-        if exc_type and issubclass(exc_type, Exception) and hasattr(exc_val, 'details'):
-            # Enhance exception with context
-            exc_val.details.update(self.context_data)
-            exc_val.details['operation'] = self.operation
-        return False  # Don't suppress the exception

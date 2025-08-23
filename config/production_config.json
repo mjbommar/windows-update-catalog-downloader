@@ -5,8 +5,7 @@
     "data_directory": "drivers"
   },
   "harvesting": {
-    "base_directory": "drivers",
-    "max_concurrent_downloads": 10,
+    "max_concurrent": 10,
     "batch_size": 500,
     "timeout_seconds": 600,
     "rate_limit_delay_seconds": 3.0,

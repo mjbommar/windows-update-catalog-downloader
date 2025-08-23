@@ -11,6 +11,15 @@ import logging
 import sys
 from pathlib import Path
 
+from .cli_helpers import (
+    apply_command_overrides,
+    check_dry_run,
+    format_resumable_summary,
+    log_download_config,
+    parse_and_log_summary,
+    setup_progress_callback,
+    validate_download_targets,
+)
 from .config.settings import EnterpriseSettings
 from .constants.defaults import get_default_config, get_hardware_defaults
 from .exceptions import ConfigurationError, EnterpriseHarvesterError
@@ -41,23 +50,23 @@ class EnterpriseCLI:
             formatter_class=argparse.RawDescriptionHelpFormatter,
             epilog="""
 Examples:
-  # Exhaustive harvest (default - 4,096 queries for complete coverage)
+  # Exhaustive harvest with hex4 (default - 65,536 queries for complete coverage)
   %(prog)s harvest
 
-  # Exhaustive harvest with hex4 shards (65,536 queries - more thorough)
-  %(prog)s harvest --shard-type hex4
+  # Exhaustive harvest with hex3 shards (4,096 queries - faster but less thorough)
+  %(prog)s harvest --shard-type hex3
 
   # Resume interrupted exhaustive harvest
   %(prog)s harvest --resume
 
-  # Test exhaustive harvest with limited shards
+  # Test exhaustive harvest with limited shards (without downloading)
   %(prog)s harvest --max-shards 10 --no-download
 
-  # Quick harvest mode (old behavior - 69 targeted queries)
-  %(prog)s harvest --quick
+  # Targeted search mode (uses specific search terms)
+  %(prog)s search --strategy comprehensive
 
-  # Quick targeted search with custom strategy
-  %(prog)s harvest --quick --strategy targeted --config custom_config.json
+  # Targeted search with custom configuration
+  %(prog)s search --strategy targeted --config custom_config.json
 
   # Resume incomplete operations
   %(prog)s resume
@@ -102,18 +111,13 @@ Examples:
         # Harvest command
         harvest_parser = subparsers.add_parser(
             'harvest',
-            help='Execute driver harvesting operation'
-        )
-        harvest_parser.add_argument(
-            '--quick',
-            action='store_true',
-            help='Use quick mode (69 targeted queries) instead of exhaustive harvest'
+            help='Execute exhaustive driver harvesting operation (downloads ALL drivers)'
         )
         harvest_parser.add_argument(
             '--shard-type',
             choices=['hex3', 'hex4', 'smart'],
-            default='hex3',
-            help='Shard type for exhaustive harvest (hex3=4096 queries, hex4=65536 queries)'
+            default='hex4',  # Changed default to hex4 for more complete coverage
+            help='Shard type for exhaustive harvest (hex3=4096 queries, hex4=65536 queries, default: hex4)'
         )
         harvest_parser.add_argument(
             '--resume',
@@ -128,28 +132,44 @@ Examples:
         harvest_parser.add_argument(
             '--no-download',
             action='store_true',
-            help='Only discover drivers without downloading'
-        )
-        harvest_parser.add_argument(
-            '--strategy',
-            choices=['comprehensive', 'targeted', 'legacy_focused', 'recent_only'],
-            default='comprehensive',
-            help='Search strategy for quick mode (ignored in exhaustive mode)'
-        )
-        harvest_parser.add_argument(
-            '--max-queries',
-            type=int,
-            help='Maximum number of search queries (quick mode only)'
+            help='Only discover drivers without downloading (default is to download)'
         )
         harvest_parser.add_argument(
             '--max-downloads',
             type=int,
             help='Maximum number of downloads'
         )
-        harvest_parser.add_argument(
+
+        # Search command (replaces old --quick mode)
+        search_parser = subparsers.add_parser(
+            'search',
+            help='Execute targeted driver search using specific search terms'
+        )
+        search_parser.add_argument(
+            '--strategy',
+            choices=['comprehensive', 'targeted', 'legacy_focused', 'recent_only'],
+            default='comprehensive',
+            help='Search strategy to use (default: comprehensive)'
+        )
+        search_parser.add_argument(
+            '--max-queries',
+            type=int,
+            help='Maximum number of search queries'
+        )
+        search_parser.add_argument(
             '--hardware-type',
             choices=['laptops', 'desktops', 'servers', 'workstations'],
-            help='Hardware type for targeted harvesting (quick mode only)'
+            help='Hardware type for targeted search'
+        )
+        search_parser.add_argument(
+            '--no-download',
+            action='store_true',
+            help='Only discover drivers without downloading (default is to download)'
+        )
+        search_parser.add_argument(
+            '--max-downloads',
+            type=int,
+            help='Maximum number of downloads'
         )
 
         # Resume command
@@ -225,6 +245,27 @@ Examples:
             help='Show detailed status information'
         )
 
+        # Download command
+        download_parser = subparsers.add_parser(
+            'download',
+            help='Download discovered drivers that are missing URLs'
+        )
+        download_parser.add_argument(
+            '--limit',
+            type=int,
+            help='Limit number of drivers to process'
+        )
+        download_parser.add_argument(
+            '--fetch-urls-only',
+            action='store_true',
+            help='Only fetch download URLs without downloading'
+        )
+        download_parser.add_argument(
+            '--dry-run',
+            action='store_true',
+            help='Show what would be downloaded without actually downloading'
+        )
+
         # Validate command
         validate_parser = subparsers.add_parser(
             'validate',
@@ -261,6 +302,8 @@ Examples:
             # Execute command
             if parsed_args.command == 'harvest':
                 return await self._handle_harvest(parsed_args)
+            elif parsed_args.command == 'search':
+                return await self._handle_search(parsed_args)
             elif parsed_args.command == 'resume':
                 return await self._handle_resume(parsed_args)
             elif parsed_args.command == 'config':
@@ -271,6 +314,8 @@ Examples:
                 return await self._handle_status(parsed_args)
             elif parsed_args.command == 'validate':
                 return await self._handle_validate(parsed_args)
+            elif parsed_args.command == 'download':
+                return await self._handle_download(parsed_args)
             else:
                 parser.print_help()
                 return 1
@@ -317,91 +362,75 @@ Examples:
             raise ConfigurationError(f"Failed to load configuration: {e}") from e
 
     async def _handle_harvest(self, args: argparse.Namespace) -> int:
-        """Handle harvest command."""
+        """Handle harvest command - exhaustive harvest only."""
+        self.logger.info(f"Starting exhaustive harvest with {args.shard_type} shards...")
 
-        if args.quick:
-            # Use old quick mode (69 targeted queries)
-            self.logger.info(f"Starting quick harvest with {args.strategy} strategy...")
+        # Show download configuration
+        download_enabled = not args.no_download
+        log_download_config(self.logger, download_enabled, self.settings.download.base_directory)
 
-            # Apply command-line overrides
-            if args.max_queries:
-                self.settings.search.max_queries_per_batch = args.max_queries
-            if args.max_downloads:
-                self.settings.download.batch_size = args.max_downloads
+        if args.resume:
+            self.logger.info("Resuming from checkpoint...")
 
-            # Apply hardware-specific defaults
-            if args.hardware_type:
-                get_hardware_defaults(args.hardware_type)
-                self.logger.info(f"Applying {args.hardware_type} hardware defaults")
+        # Check dry-run mode
+        if check_dry_run(args, self.logger, f"Would execute exhaustive harvest with {args.shard_type}"):
+            return 0
 
-            if args.dry_run:
-                self.logger.info("DRY RUN: Would execute quick harvest")
-                return 0
+        # Execute exhaustive harvest
+        report = await self.harvester.execute_exhaustive_harvest(
+            shard_type=args.shard_type,
+            resume=args.resume,
+            max_shards=args.max_shards,
+            download_drivers=download_enabled
+        )
 
-            # Set up progress callback
-            def progress_callback(message: str):
-                self.logger.info(message)
+        # Display summary
+        parse_and_log_summary(report, self.logger, "Harvest")
+        return 0
 
-            self.harvester.set_progress_callback(progress_callback)
+    async def _handle_search(self, args: argparse.Namespace) -> int:
+        """Handle search command - targeted search with specific terms."""
+        self.logger.info(f"Starting targeted search with {args.strategy} strategy...")
 
-            # Execute quick harvest
-            report = await self.harvester.execute_comprehensive_harvest(args.strategy)
+        # Show download configuration
+        download_enabled = not args.no_download
+        log_download_config(self.logger, download_enabled, self.settings.download.base_directory)
 
-        else:
-            # Use new exhaustive harvest (default)
-            self.logger.info(f"Starting exhaustive harvest with {args.shard_type} shards...")
+        # Apply command-line overrides
+        apply_command_overrides(self.settings, args, self.logger)
 
-            if args.resume:
-                self.logger.info("Resuming from checkpoint...")
+        # Apply hardware-specific defaults
+        if args.hardware_type:
+            get_hardware_defaults(args.hardware_type)
+            self.logger.info(f"Applying {args.hardware_type} hardware defaults")
 
-            if args.dry_run:
-                self.logger.info(f"DRY RUN: Would execute exhaustive harvest with {args.shard_type}")
-                return 0
+        # Check dry-run mode
+        if check_dry_run(args, self.logger, "Would execute targeted search"):
+            return 0
 
-            # Execute exhaustive harvest
-            report = await self.harvester.execute_exhaustive_harvest(
-                shard_type=args.shard_type,
-                resume=args.resume,
-                max_shards=args.max_shards,
-                download_drivers=not args.no_download
-            )
+        # Set up progress callback
+        self.harvester.set_progress_callback(setup_progress_callback(self.logger))
 
-        # Display summary (works for both modes)
-        summary = report.get_executive_summary() if hasattr(report, 'get_executive_summary') else report.summary
+        # Execute targeted search
+        report = await self.harvester.execute_targeted_search(args.strategy)
 
-        if isinstance(summary, dict):
-            if 'successful_downloads' in summary:
-                # Old report format
-                self.logger.info("Harvest completed successfully!")
-                self.logger.info(f"Results: {summary['successful_downloads']}/{summary['total_drivers']} drivers downloaded")
-                self.logger.info(f"Storage used: {summary['storage_used_gb']:.1f} GB")
-                self.logger.info(f"Duration: {summary['duration_hours']:.1f} hours")
-            else:
-                # New exhaustive format
-                self.logger.info("Harvest completed successfully!")
-                self.logger.info(f"Shards completed: {summary.get('shards_completed', 'N/A')}/{summary.get('shards_total', 'N/A')}")
-                self.logger.info(f"Drivers found: {summary.get('drivers_found', 0)}")
-                self.logger.info(f"Unique drivers: {summary.get('unique_drivers', 0)}")
-                self.logger.info(f"Completion: {summary.get('completion_percentage', 0):.1f}%")
-
+        # Display summary
+        parse_and_log_summary(report, self.logger, "Search")
         return 0
 
     async def _handle_resume(self, args: argparse.Namespace) -> int:
         """Handle resume command."""
         self.logger.info("Resuming incomplete operations...")
 
-        if args.dry_run:
+        # Check dry-run mode with resumable operations info
+        if hasattr(args, 'dry_run') and args.dry_run:
             resumable = self.harvester.registry.get_resumable_operations()
-            pending = len(resumable.get("pending_downloads", []))
-            failed = len(resumable.get("failed_downloads", []))
-            self.logger.info(f"DRY RUN: Would resume {pending} pending and {failed} failed downloads")
-            return 0
+            _, _, description = format_resumable_summary(resumable)
+            if check_dry_run(args, self.logger, description):
+                return 0
 
         # Set up progress callback
-        def progress_callback(message: str):
-            self.logger.info(message)
-
-        self.harvester.set_progress_callback(progress_callback)
+        self.harvester.set_progress_callback(setup_progress_callback(self.logger))
 
         # Execute resume
         await self.harvester.resume_operations()
@@ -416,8 +445,8 @@ Examples:
             template_path = Path(args.create_template)
             default_config = get_default_config(args.environment)
 
-            if args.dry_run:
-                self.logger.info(f"DRY RUN: Would create config template at {template_path}")
+            # Check dry-run mode
+            if check_dry_run(args, self.logger, f"Would create config template at {template_path}"):
                 return 0
 
             template_path.parent.mkdir(parents=True, exist_ok=True)
@@ -559,6 +588,41 @@ Examples:
             self.logger.info("Fix option not yet implemented")
 
         return 0 if validation["valid"] else 1
+
+    async def _handle_download(self, args: argparse.Namespace) -> int:
+        """Handle download command to fetch URLs and download discovered drivers."""
+        # Validate and prepare download targets
+        drivers_without_urls, drivers_with_urls = validate_download_targets(
+            self.harvester.registry, args, self.logger
+        )
+
+        # Check dry-run mode
+        if check_dry_run(args, self.logger,
+                       f"Would fetch URLs for {len(drivers_without_urls)} drivers and "
+                       f"download {len(drivers_with_urls)} drivers"):
+            return 0
+
+        # Skip URL fetching for now - we already have URLs from the harvest!
+        if drivers_without_urls and args.fetch_urls_only:
+            self.logger.info(f"Skipping {len(drivers_without_urls)} drivers without URLs (use harvest to get URLs)")
+            self.logger.info("The harvest command already fetches URLs during search!")
+
+        # Download drivers if not fetch-only mode
+        if not args.fetch_urls_only and drivers_with_urls:
+            self.logger.info(f"Starting download of {len(drivers_with_urls)} drivers...")
+
+            # Download the specific drivers we identified (not scanning for new ones)
+            # _download_drivers() handles the already-discovered drivers with URLs
+            download_batches = await self.harvester._download_drivers(drivers_with_urls, batch_num=1)
+
+            # Show download statistics
+            if download_batches:
+                success_count = len([r for r in download_batches.results if r.is_successful()])
+                self.logger.info(f"Downloaded {success_count}/{len(drivers_with_urls)} drivers successfully")
+
+            self.logger.info(f"Download complete. Check {self.settings.download.base_directory} for files.")
+
+        return 0
 
 
 async def main(args: list[str] | None = None) -> int:

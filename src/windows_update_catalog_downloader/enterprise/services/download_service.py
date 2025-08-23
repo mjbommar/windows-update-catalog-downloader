@@ -73,9 +73,13 @@ class DownloadService:
             async with self._download_semaphore:
                 result.mark_download_started()
 
-                # Download the file
+                # Download the file (convert HttpUrl to string)
+                url = str(request.driver_info.download_url) if request.driver_info.download_url else None
+                if not url:
+                    raise ValueError("No download URL provided")
+
                 downloaded_file = await self._download_file(
-                    request.driver_info.download_url,
+                    url,
                     download_path
                 )
 
@@ -84,9 +88,13 @@ class DownloadService:
 
                     # Extract if CAB file and extraction enabled
                     if request.extract_cab and request.driver_info.driver_type == DriverType.CAB:
+                        print(f"[DEBUG] Extracting CAB file: {result.downloaded_file}")
                         await self._extract_cab_file(result)
                     elif request.extract_cab and request.driver_info.driver_type == DriverType.MSU:
+                        print(f"[DEBUG] Extracting MSU file: {result.downloaded_file}")
                         await self._extract_msu_file(result)
+                    else:
+                        print(f"[DEBUG] Not extracting: extract_cab={request.extract_cab}, type={request.driver_info.driver_type}")
 
                     # Verify download if enabled
                     if request.verify_download:
@@ -170,9 +178,18 @@ class DownloadService:
                     raise ValueError(f"File too large: {content_length} bytes")
 
                 # Download with progress tracking
+                total_size = int(content_length) if content_length else 0
+                downloaded = 0
+                filename = file_path.name
+
                 async with aiofiles.open(file_path, "wb") as f:
                     async for chunk in response.aiter_bytes(chunk_size=8192):
                         await f.write(chunk)
+                        downloaded += len(chunk)
+                        if total_size > 0:
+                            percent = (downloaded / total_size) * 100
+                            if int(percent) % 10 == 0 and int(percent) != int((downloaded - len(chunk)) / total_size * 100):
+                                print(f"    💾 Downloading {filename}: {percent:.0f}%")
 
                 return file_path
 
@@ -296,13 +313,13 @@ class DownloadService:
             return
 
         try:
-            # Calculate file hash
-            hash_md5 = hashlib.md5()
+            # Calculate file hash (using SHA-256 for integrity)
+            hash_sha256 = hashlib.sha256()
             async with aiofiles.open(result.downloaded_file, "rb") as f:
                 async for chunk in f:
-                    hash_md5.update(chunk)
+                    hash_sha256.update(chunk)
 
-            result.file_hash = hash_md5.hexdigest()
+            result.file_hash = hash_sha256.hexdigest()
             result.verified = True
 
         except Exception:

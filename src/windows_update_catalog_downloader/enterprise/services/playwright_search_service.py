@@ -14,8 +14,9 @@ from playwright.async_api import Browser, Page, async_playwright
 
 from ..config.settings import EnterpriseSettings
 from ..exceptions import SearchError
-from ..models.driver import DriverInfo, DriverStatus, DriverType
+from ..models.driver import DriverInfo, DriverStatus
 from ..models.search import SearchBatch, SearchQuery, SearchResult, SearchStrategy
+from ..utils.driver_parsing import determine_driver_type, parse_vendor_category
 
 
 class PlaywrightSearchService:
@@ -77,9 +78,8 @@ class PlaywrightSearchService:
                     fetch_details=self.settings.search.fetch_download_urls
                 )
 
-                # Fetch download URLs if enabled
-                if self.settings.search.fetch_download_urls and drivers:
-                    await self._fetch_download_urls(result.drivers)
+                # URLs are now fetched during parsing while on the results page
+                # No need to call _fetch_download_urls anymore
 
                 return result
 
@@ -122,6 +122,7 @@ class PlaywrightSearchService:
             encoded_query = quote(query_string)
             full_url = f"{search_url}?q={encoded_query}"
 
+            print(f"  🔍 Searching for: {query_string}")
             await self.page.goto(
                 full_url,
                 timeout=self.settings.search.timeout_seconds * 1000,
@@ -135,10 +136,45 @@ class PlaywrightSearchService:
                 # Table might not exist if no results
                 return []
 
-            # Parse results from the table
-            drivers = await self._parse_results_table()
+            # Parse ALL results from ALL pages
+            all_drivers = []
+            page_num = 1
 
-            return drivers
+            while True:
+                print(f"    📄 Processing page {page_num}...")
+
+                # Parse results from current page
+                page_drivers = await self._parse_results_table()
+                all_drivers.extend(page_drivers)
+
+                if not page_drivers:
+                    break
+
+                # Check for next page button
+                try:
+                    next_button = await self.page.query_selector('input[value="Next"]')
+                    if next_button:
+                        is_disabled = await next_button.get_attribute('disabled')
+                        if not is_disabled:
+                            print(f"    ➡️ Found more results, going to page {page_num + 1}...")
+                            await next_button.click()
+                            await self.page.wait_for_load_state('networkidle')
+                            await asyncio.sleep(1)  # Small delay for page to settle
+                            page_num += 1
+                        else:
+                            break
+                    else:
+                        break
+                except Exception:
+                    break
+
+                # Safety limit to avoid infinite loops
+                if page_num > 100:
+                    print("    ⚠️ Reached page limit (100), stopping pagination")
+                    break
+
+            print(f"    ✅ Found {len(all_drivers)} drivers across {page_num} page(s)")
+            return all_drivers
 
         except Exception as e:
             raise SearchError(f"Browser search failed: {e}", query_string) from e
@@ -151,9 +187,12 @@ class PlaywrightSearchService:
             # Get all rows from results table (skip header row)
             rows = await self.page.query_selector_all('#ctl00_catalogBody_updateMatches tr')
 
+            total_rows = len(rows) - 1  # Excluding header
+            print(f"      🔢 Found {total_rows} drivers on this page")
+
             for i, row in enumerate(rows[1:], 1):  # Skip header row
                 try:
-                    driver = await self._parse_driver_row(row, i)
+                    driver = await self._parse_driver_row(row, i, total_rows)
                     if driver:
                         drivers.append(driver)
                 except Exception as e:
@@ -166,7 +205,7 @@ class PlaywrightSearchService:
 
         return drivers
 
-    async def _parse_driver_row(self, row, row_index: int) -> DriverInfo | None:
+    async def _parse_driver_row(self, row, row_index: int, total_on_page: int = 25) -> DriverInfo | None:
         """Parse a single driver row from the results table."""
         try:
             cells = await row.query_selector_all('td')
@@ -211,13 +250,25 @@ class PlaywrightSearchService:
             size = size.strip()
 
             # Parse vendor and category from title
-            vendor, category = self._parse_vendor_category(title)
+            vendor, category = parse_vendor_category(title)
 
-            # Generate driver hash for deduplication
-            driver_hash = hashlib.md5(f"{update_id}_{title}".encode()).hexdigest()
+            # Generate driver hash for deduplication (using SHA-256 for better security)
+            driver_hash = hashlib.sha256(f"{update_id}_{title}".encode()).hexdigest()
 
             # Determine driver type from title/classification
-            driver_type = self._determine_driver_type(title, classification)
+            driver_type = determine_driver_type(title, classification)
+
+            # Fetch download URL if enabled (while we're still on the results page)
+            download_url = None
+            if self.settings.search.fetch_download_urls:
+                try:
+                    # Fetch URL for EVERY driver (this is what we actually want!)
+                    print(f"    📥 Fetching URL for driver {row_index}/{total_on_page}: {title[:60]}...")
+                    download_url = await self._get_download_url(update_id)
+                    if download_url:
+                        print(f"    ✅ Got URL for: {title[:60]}")
+                except Exception as e:
+                    print(f"    ⚠️ Failed to get URL for {title[:40]}: {e}")
 
             return DriverInfo(
                 update_id=update_id,
@@ -231,85 +282,15 @@ class PlaywrightSearchService:
                 size=size,
                 driver_hash=driver_hash,
                 driver_type=driver_type,
-                status=DriverStatus.DISCOVERED
+                status=DriverStatus.DISCOVERED,
+                download_url=download_url
             )
 
         except Exception as e:
             print(f"Error parsing driver row {row_index}: {e}")
             return None
 
-    def _parse_vendor_category(self, title: str) -> tuple[str, str]:
-        """Parse vendor and category from driver title."""
-        from ..constants.categories import DEVICE_CATEGORIES
-        from ..constants.vendors import HARDWARE_VENDORS
 
-        title_lower = title.lower()
-
-        # Find vendor
-        vendor = "Unknown"
-        for hw_vendor in HARDWARE_VENDORS:
-            if hw_vendor.lower() in title_lower:
-                vendor = hw_vendor
-                break
-
-        # Additional vendor detection patterns
-        if "intel" in title_lower:
-            vendor = "Intel"
-        elif "nvidia" in title_lower or "geforce" in title_lower:
-            vendor = "NVIDIA"
-        elif "amd" in title_lower or "radeon" in title_lower:
-            vendor = "AMD"
-        elif "realtek" in title_lower:
-            vendor = "Realtek"
-        elif "microsoft" in title_lower:
-            vendor = "Microsoft"
-
-        # Find category
-        category = "Unknown"
-        for cat_name, keywords in DEVICE_CATEGORIES:
-            if any(keyword.lower() in title_lower for keyword in keywords):
-                category = cat_name
-                break
-
-        # Additional category detection patterns
-        if any(word in title_lower for word in ["graphics", "display", "video", "vga"]):
-            category = "Graphics"
-        elif any(word in title_lower for word in ["audio", "sound"]):
-            category = "Audio"
-        elif any(word in title_lower for word in ["network", "ethernet", "wifi", "wireless"]):
-            category = "Network"
-        elif any(word in title_lower for word in ["usb", "controller"]):
-            category = "USB"
-        elif any(word in title_lower for word in ["chipset", "management engine"]):
-            category = "Chipset"
-
-        return vendor, category
-
-    def _determine_driver_type(self, title: str, classification: str) -> DriverType:
-        """Determine driver file type from title and classification."""
-        title_lower = title.lower()
-        class_lower = classification.lower()
-
-        # Most Windows drivers are CAB files
-        if any(word in title_lower for word in ["driver", "drivers"]):
-            return DriverType.CAB
-
-        # Some system updates are MSU
-        if any(word in class_lower for word in ["update", "cumulative", "security"]):
-            return DriverType.MSU
-
-        return DriverType.CAB  # Default assumption
-
-    async def _fetch_download_urls(self, drivers: list[DriverInfo]) -> None:
-        """Fetch download URLs for drivers using browser automation."""
-        for driver in drivers[:5]:  # Limit to first 5 to avoid overloading
-            try:
-                download_url = await self._get_download_url(driver.update_id)
-                if download_url:
-                    driver.download_url = download_url
-            except Exception as e:
-                print(f"Warning: Failed to get download URL for {driver.update_id}: {e}")
-                continue
 
     async def _get_download_url(self, update_id: str) -> str | None:
         """Get download URL for a specific update using browser automation."""

@@ -11,7 +11,7 @@ from typing import Any
 
 from ..config.settings import EnterpriseSettings
 from ..models.download import DownloadBatch, DownloadRequest
-from ..models.driver import DriverMetadata
+from ..models.driver import DriverMetadata, DriverStatus
 from ..models.report import EnterpriseReport
 from ..models.search import SearchBatch
 from .download_service import DownloadService
@@ -75,18 +75,36 @@ class HarvesterService:
 
         # Create exhaustive harvester
         async with PlaywrightSearchService(self.settings) as search_service:
-            harvester = ExhaustiveHarvester(
-                shard_manager=shard_manager,
-                search_service=search_service,
-                registry_service=self.registry,
-                download_service=None  # Download handled separately if needed
-            )
+            # Create download service if downloads are enabled
+            if download_drivers:
+                from .download_service import DownloadService
+                async with DownloadService(self.settings) as download_service:
+                    harvester = ExhaustiveHarvester(
+                        shard_manager=shard_manager,
+                        search_service=search_service,
+                        registry_service=self.registry,
+                        download_service=download_service  # Pass download service for downloading
+                    )
 
-            # Execute harvest
-            await harvester.harvest(
-                download=download_drivers,
-                max_shards=max_shards
-            )
+                    # Execute harvest with downloads
+                    await harvester.harvest(
+                        download=download_drivers,
+                        max_shards=max_shards
+                    )
+            else:
+                # No downloads - discovery only
+                harvester = ExhaustiveHarvester(
+                    shard_manager=shard_manager,
+                    search_service=search_service,
+                    registry_service=self.registry,
+                    download_service=None  # No download service - discovery only
+                )
+
+                # Execute harvest without downloads
+                await harvester.harvest(
+                    download=download_drivers,
+                    max_shards=max_shards
+                )
 
         # Generate report
         progress = shard_manager.calculate_progress()
@@ -109,13 +127,13 @@ class HarvesterService:
 
         return report
 
-    async def execute_comprehensive_harvest(self, strategy_name: str = "comprehensive") -> EnterpriseReport:
-        """Legacy method - uses limited query approach (quick mode)."""
+    async def execute_targeted_search(self, strategy_name: str = "comprehensive") -> EnterpriseReport:
+        """Execute targeted search with specific search terms."""
         self.operation_start_time = datetime.now()
 
         try:
             # Phase 1: Search for drivers
-            self._report_progress("Starting comprehensive search phase...")
+            self._report_progress("Starting targeted search phase...")
             search_batches = await self._execute_search_phase(strategy_name)
 
             # Phase 2: Download discovered drivers
@@ -335,7 +353,16 @@ class HarvesterService:
     def _report_progress(self, message: str) -> None:
         """Report progress to callback or console."""
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        formatted_message = f"[{timestamp}] {message}"
+
+        # Add current stats to progress messages
+        stats = self.registry.get_collection_summary()
+        total_discovered = stats.get('total_drivers', 0)
+        downloaded = stats.get('by_status', {}).get('downloaded', 0)
+        pending_urls = len([d for d in self.registry.driver_collection.drivers
+                           if d.driver_info.download_url and d.driver_info.status == DriverStatus.DISCOVERED])
+
+        stats_str = f"📊 Discovered: {total_discovered} | Downloaded: {downloaded} | Ready: {pending_urls}"
+        formatted_message = f"[{timestamp}] {stats_str}\n    ➜ {message}"
 
         if self.progress_callback:
             self.progress_callback(formatted_message)
@@ -420,9 +447,10 @@ class HarvesterService:
 
         # Test network connectivity
         try:
-            async with PlaywrightSearchService(self.settings):
-                # Test basic connectivity
-                pass
+            async with PlaywrightSearchService(self.settings) as service:
+                # Test basic connectivity by navigating to the catalog
+                await service.page.goto("https://catalog.update.microsoft.com", timeout=10000)
+                await service.page.wait_for_selector('body', timeout=5000)
             validation["dependencies"]["network"] = True
         except Exception as e:
             validation["errors"].append(f"Network test failed: {e}")

@@ -27,6 +27,8 @@ from rich.progress import (
 )
 from rich.table import Table
 
+from ..models.driver import DriverStatus
+
 
 @dataclass
 class Shard:
@@ -422,6 +424,52 @@ class ExhaustiveHarvester:
 
                     # Add to registry (it handles deduplication)
                     self.registry_service.add_search_results([result])
+
+                    # Download drivers if download service is available
+                    # Check for ANY drivers with URLs, not just new ones
+                    if download and self.download_service and len(drivers) > 0:
+                        # Get drivers that have URLs but aren't downloaded yet
+                        # Use O(1) hash index for fast lookups
+                        drivers_to_download = []
+                        for driver_info in drivers:
+                            if driver_info.download_url is not None:
+                                # Use O(1) index lookup - driver should now be in registry after add_search_results
+                                registry_driver = self.registry_service.driver_index.get(driver_info.driver_hash)
+                                if registry_driver:
+                                    # Check if not already downloaded
+                                    if registry_driver.driver_info.status != DriverStatus.DOWNLOADED:
+                                        drivers_to_download.append(registry_driver)
+                                    else:
+                                        self.console.print(f"[dim]Skipping already downloaded: {driver_info.title[:50]}[/dim]")
+
+                        if drivers_to_download:
+                            self.console.print(f"[green]📦 Downloading {len(drivers_to_download)} drivers from this shard...[/green]")
+                            # Create download requests
+                            from pathlib import Path
+
+                            from ..models.download import DownloadRequest
+
+                            for driver_meta in drivers_to_download:
+                                try:
+                                    request = DownloadRequest(
+                                        driver_info=driver_meta.driver_info,
+                                        download_directory=Path(self.download_service.settings.download.base_directory),
+                                        extract_cab=self.download_service.settings.download.extract_cab_files,
+                                        verify_download=self.download_service.settings.download.verify_downloads,
+                                        overwrite_existing=False,
+                                        request_id=f"req_{driver_meta.driver_info.driver_hash}"
+                                    )
+
+                                    # Download immediately
+                                    result = await self.download_service.download_driver(request)
+
+                                    # Update registry with download result
+                                    if result.is_successful():
+                                        driver_meta.driver_info.status = DriverStatus.DOWNLOADED
+                                        self.registry_service.save_registry()
+
+                                except Exception as e:
+                                    self.console.print(f"[yellow]Download failed for {driver_meta.driver_info.title[:50]}: {e}[/yellow]")
 
                     # Track unique drivers
                     for driver_info in drivers:

@@ -10,6 +10,14 @@ from pydantic import BaseModel, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+class CommonConfig(BaseModel):
+    """Common configuration fields shared across multiple configs."""
+
+    timeout_seconds: int = Field(default=300, ge=30, le=3600, description="Operation timeout in seconds")
+    batch_size: int = Field(default=50, ge=1, le=500, description="Number of items per batch")
+    max_concurrent: int = Field(default=3, ge=1, le=10, description="Maximum concurrent operations")
+
+
 class OrganizationConfig(BaseModel):
     """Organization-specific configuration."""
 
@@ -18,13 +26,9 @@ class OrganizationConfig(BaseModel):
     data_directory: str = Field(default="./enterprise_data", description="Data directory for registry and reports")
 
 
-class HarvestingConfig(BaseModel):
+class HarvestingConfig(CommonConfig):
     """Driver harvesting configuration."""
 
-    base_directory: str = Field(default="enterprise_drivers", description="Base directory for driver storage")
-    max_concurrent_downloads: int = Field(default=3, ge=1, le=10, description="Maximum concurrent downloads")
-    batch_size: int = Field(default=50, ge=1, le=500, description="Number of drivers per batch")
-    timeout_seconds: int = Field(default=300, ge=30, le=3600, description="Download timeout in seconds")
     rate_limit_delay_seconds: float = Field(default=0.5, ge=0.1, le=5.0, description="Delay between requests")
     retry_attempts: int = Field(default=3, ge=1, le=10, description="Number of retry attempts")
 
@@ -35,30 +39,23 @@ class SearchConfig(BaseModel):
     max_queries_per_batch: int = Field(default=100, description="Maximum queries per batch")
     concurrent_queries: int = Field(default=3, description="Concurrent queries")
     rate_limit_delay: float = Field(default=0.5, description="Rate limit delay")
-    timeout_seconds: int = Field(default=30, description="Query timeout")
+    timeout_seconds: int = Field(default=30, ge=10, le=300, description="Query timeout in seconds")
     fetch_download_urls: bool = Field(default=True, description="Fetch download URLs")
     max_retries: int = Field(default=3, description="Max retries")
-    include_legacy_vendors: bool = Field(default=True, description="Include legacy vendor searches")
-    include_oem_specific: bool = Field(default=True, description="Include OEM-specific searches")
-    include_specialized_hardware: bool = Field(default=True, description="Include specialized hardware")
     max_results_per_query: int = Field(default=100, ge=10, le=1000, description="Maximum results per search query")
-    enable_broad_search: bool = Field(default=True, description="Enable broad search patterns")
 
 
-class DownloadConfig(BaseModel):
+class DownloadConfig(CommonConfig):
     """Download and extraction configuration."""
 
     base_directory: str = Field(default="./downloads", description="Base download directory")
-    max_concurrent: int = Field(default=5, description="Max concurrent downloads")
-    batch_size: int = Field(default=50, description="Download batch size")
-    timeout_seconds: int = Field(default=300, description="Download timeout")
+    max_concurrent: int = Field(default=5, ge=1, le=20, description="Max concurrent downloads")
     max_file_size_mb: int = Field(default=500, description="Max file size in MB")
     extract_cab_files: bool = Field(default=True, description="Extract CAB files automatically")
     verify_downloads: bool = Field(default=True, description="Verify download integrity")
     overwrite_existing: bool = Field(default=False, description="Overwrite existing files")
     cleanup_failed: bool = Field(default=True, description="Cleanup failed downloads")
     keep_original_files: bool = Field(default=True, description="Keep original MSU/CAB files")
-    generate_dism_scripts: bool = Field(default=True, description="Generate DISM integration scripts")
 
 
 class OrganizationStructureConfig(BaseModel):
@@ -174,7 +171,7 @@ class EnterpriseSettings(BaseSettings):
 
     def get_base_directory(self) -> Path:
         """Get the base directory as a Path object."""
-        return Path(self.harvesting.base_directory)
+        return Path(self.download.base_directory)
 
     def validate_configuration(self) -> list[str]:
         """
@@ -186,7 +183,7 @@ class EnterpriseSettings(BaseSettings):
         warnings = []
 
         # Check for performance warnings
-        if self.harvesting.max_concurrent_downloads > 5:
+        if self.harvesting.max_concurrent > 5:
             warnings.append("High concurrent downloads may overwhelm servers")
 
         if self.harvesting.batch_size > 100:
@@ -205,7 +202,7 @@ class EnterpriseSettings(BaseSettings):
 
                 if free_gb < 50:
                     warnings.append(f"Low disk space: {free_gb:.1f}GB available (recommend 50GB+)")
-            except Exception:
-                pass
+            except Exception as e:
+                warnings.append(f"Could not check disk space: {e}")
 
         return warnings

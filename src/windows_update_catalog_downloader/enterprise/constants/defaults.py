@@ -17,7 +17,7 @@ DEFAULT_TIMEOUTS = {
 # Default concurrency limits
 DEFAULT_CONCURRENCY = {
     "max_concurrent_searches": 3,
-    "max_concurrent_downloads": 5,
+    "max_concurrent": 5,
     "max_queries_per_batch": 100,
     "download_batch_size": 50,
 }
@@ -140,7 +140,7 @@ DEFAULT_ENTERPRISE_CONFIG: dict[str, Any] = {
 
     "download": {
         "base_directory": "./downloads",
-        "max_concurrent": DEFAULT_CONCURRENCY["max_concurrent_downloads"],
+        "max_concurrent": DEFAULT_CONCURRENCY["max_concurrent"],
         "batch_size": DEFAULT_CONCURRENCY["download_batch_size"],
         "timeout_seconds": DEFAULT_TIMEOUTS["download_file"],
         "max_file_size_mb": DEFAULT_SIZE_LIMITS["max_download_size"],
@@ -206,49 +206,19 @@ HARDWARE_SPECIFIC_DEFAULTS = {
 }
 
 def get_default_config(environment: str = "production") -> dict[str, Any]:
-    """Get default configuration for specified environment."""
-    # Build the correct structure for EnterpriseSettings
-    config = {
-        "organization": {
-            "name": "Enterprise Organization",
-            "description": "Enterprise driver harvesting operation",
-            "data_directory": "./enterprise_data"
-        },
-        "harvesting": {
-            "base_directory": "enterprise_drivers",
-            "max_concurrent_downloads": 3,
-            "batch_size": 50,
-            "timeout_seconds": 300,
-            "rate_limit_delay_seconds": 0.5,
-            "retry_attempts": 3
-        },
-        "search": {
-            "max_queries_per_batch": 100,
-            "concurrent_queries": 3,
-            "rate_limit_delay": 0.5,
-            "timeout_seconds": 30,
-            "fetch_download_urls": True
-        },
-        "download": {
-            "base_directory": "./downloads",
-            "max_concurrent": 5,
-            "batch_size": 50,
-            "timeout_seconds": 300,
-            "retry_attempts": 3,
-            "extract_cab_files": True,
-            "verify_downloads": True,
-            "overwrite_existing": False,
-            "max_file_size_mb": 500
-        }
-    }
+    """Get default configuration for specified environment using Pydantic model defaults."""
+    from ..config.settings import EnterpriseSettings
 
+    # Create instance with defaults and export to dict
+    settings = EnterpriseSettings()
+    config = settings.model_dump(mode='json', exclude_unset=False)
+
+    # Apply environment-specific overrides
     if environment == "development":
-        # Apply development overrides
         for section, overrides in DEVELOPMENT_OVERRIDES.items():
             if section in config:
                 config[section].update(overrides)
     elif environment == "production":
-        # Apply production overrides
         for section, overrides in PRODUCTION_OVERRIDES.items():
             if section in config:
                 config[section].update(overrides)

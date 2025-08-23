@@ -2,11 +2,11 @@
 
 from .download_service import DownloadService
 from .harvester_service import HarvesterService
+from .playwright_search_service import PlaywrightSearchService
 from .registry_service import RegistryService
-from .search_service import SearchService
 
 __all__ = [
-    "SearchService",
+    "PlaywrightSearchService",
     "DownloadService",
     "RegistryService",
     "HarvesterService",
