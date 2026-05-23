@@ -6,6 +6,7 @@ Replaces the failed HTTP-based approach with proper browser automation.
 
 import asyncio
 import hashlib
+import os
 import re
 from datetime import datetime
 from urllib.parse import quote
@@ -32,10 +33,24 @@ class PlaywrightSearchService:
     async def __aenter__(self):
         """Async context manager entry."""
         self.playwright = await async_playwright().start()
-        self.browser = await self.playwright.chromium.launch(
-            headless=True,
-            args=['--no-sandbox', '--disable-dev-shm-usage']  # Better for containers
+
+        # Allow callers (or the environment) to point at a system Chromium when
+        # Playwright's bundled download is unavailable. Order of precedence:
+        #   1. settings.search.browser_executable_path
+        #   2. WUCD_BROWSER_EXECUTABLE_PATH env var
+        executable_path = (
+            self.settings.search.browser_executable_path
+            or os.environ.get("WUCD_BROWSER_EXECUTABLE_PATH")
         )
+
+        launch_kwargs: dict = {
+            "headless": True,
+            "args": ['--no-sandbox', '--disable-dev-shm-usage'],
+        }
+        if executable_path:
+            launch_kwargs["executable_path"] = executable_path
+
+        self.browser = await self.playwright.chromium.launch(**launch_kwargs)
         self.page = await self.browser.new_page()
 
         # Set user agent
@@ -292,51 +307,61 @@ class PlaywrightSearchService:
 
 
 
-    async def _get_download_url(self, update_id: str) -> str | None:
-        """Get download URL for a specific update using browser automation."""
+    async def _get_all_download_urls(self, update_id: str) -> list[str]:
+        """Return every payload URL surfaced for ``update_id``.
+
+        A cumulative-update row in the catalog typically opens a download
+        dialog that lists multiple files (the cumulative itself plus its SSU
+        prereq, for example). Callers that need to disambiguate (e.g. pick
+        the one whose filename matches a specific KB number) should use this
+        method directly; ``_get_download_url`` keeps the legacy
+        "return-the-first" behavior for back-compat.
+        """
         try:
-            # Find the download button by update_id (it's an input with the update_id as its ID)
-            download_button = await self.page.query_selector(f'input[id="{update_id}"][type="button"]')
-
+            download_button = await self.page.query_selector(
+                f'input[id="{update_id}"][type="button"]'
+            )
             if not download_button:
-                return None
+                return []
 
-            # Click the download button - this opens DownloadDialog.aspx in new page
             await download_button.click()
-
-            # Wait for the download dialog page to open
             await self.page.wait_for_timeout(2000)
 
-            # Get all pages and find the download dialog
-            all_pages = self.page.context.pages
             download_page = None
-
-            for p in all_pages:
+            for p in self.page.context.pages:
                 if 'DownloadDialog.aspx' in p.url:
                     download_page = p
                     break
 
-            if download_page:
-                # Wait for the dialog to load
-                await download_page.wait_for_load_state('networkidle')
+            if not download_page:
+                return []
 
-                # Get the page content
-                content = await download_page.content()
+            await download_page.wait_for_load_state('networkidle')
+            content = await download_page.content()
 
-                # Extract download URLs using regex
-                import re
-                pattern = r'https://[^\s"\';]+\.windowsupdate\.com/[^\s"\';]+\.cab'
-                urls = re.findall(pattern, content)
+            # Match by extension only -- Microsoft now serves payloads from
+            # multiple hostnames (download.windowsupdate.com legacy,
+            # catalog.sf.dl.delivery.mp.microsoft.com current).
+            import re
+            pattern = r'https?://[^\s"\';<>]+\.(?:cab|msu|exe|psf|msi)'
+            urls = re.findall(pattern, content)
 
-                # Close the download dialog page
-                await download_page.close()
+            # De-dupe while preserving order.
+            seen: set[str] = set()
+            urls = [u for u in urls if not (u in seen or seen.add(u))]
 
-                if urls:
-                    # Return the first clean URL
-                    return urls[0]
+            await download_page.close()
+            return urls
 
-            return None
+        except Exception as e:
+            print(f"Warning: Failed to get download URLs for {update_id}: {e}")
+            return []
 
+    async def _get_download_url(self, update_id: str) -> str | None:
+        """Get the first download URL for ``update_id`` (legacy behavior)."""
+        try:
+            urls = await self._get_all_download_urls(update_id)
+            return urls[0] if urls else None
         except Exception as e:
             print(f"Warning: Failed to get download URL for {update_id}: {e}")
             return None

@@ -43,6 +43,15 @@ class SearchConfig(BaseModel):
     fetch_download_urls: bool = Field(default=True, description="Fetch download URLs")
     max_retries: int = Field(default=3, description="Max retries")
     max_results_per_query: int = Field(default=100, ge=10, le=1000, description="Maximum results per search query")
+    browser_executable_path: str | None = Field(
+        default=None,
+        description=(
+            "Optional path to a system Chromium/Chrome executable. Lets the "
+            "scraper run on platforms where Playwright's prebuilt browser "
+            "downloads are not yet supported (e.g. Ubuntu 26.04). Also honored "
+            "via the WUCD_BROWSER_EXECUTABLE_PATH environment variable."
+        ),
+    )
 
 
 class DownloadConfig(CommonConfig):
